@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { collection, query, orderBy, onSnapshot, deleteDoc, doc, getDocs } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { Plus, BookOpen, Edit, Trash2, Calendar, Clock, MoreVertical, Upload, Download, CheckSquare, Square, FileText, Globe } from 'lucide-react';
+import { Plus, BookOpen, Edit, Trash2, Calendar, Clock, MoreVertical, Upload, Download, CheckSquare, Square, FileText, Globe, AlertCircle } from 'lucide-react';
 import { BibleIcon } from '../../components/ui/icons';
 import BiblePlanFormModal from './BiblePlanFormModal';
 import BiblePlanImportModal from './BiblePlanImportModal';
@@ -279,7 +279,10 @@ export default function BiblePlans() {
       {fetchError ? (
         <SoftCard className="flex-1 flex items-center justify-center p-8 my-4">
           <div className="text-center max-w-md">
-            <p className="text-rose-600 font-bold mb-2">⚠️ Could not load reading plans</p>
+            <div className="w-10 h-10 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-3">
+              <AlertCircle size={20} />
+            </div>
+            <p className="text-rose-600 font-bold mb-1">Could not load reading plans</p>
             <p className="text-xs text-church-slate">{fetchError}</p>
           </div>
         </SoftCard>
@@ -340,11 +343,23 @@ export default function BiblePlans() {
                   )}
 
                   {/* Type Badge */}
-                  <div className="absolute bottom-2 left-4">
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                      isDevotional ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-brand-primary'
+                  <div className="absolute bottom-2.5 left-4">
+                    <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-lg ${
+                      isDevotional 
+                        ? 'bg-amber-50 text-amber-900 border border-amber-200/70' 
+                        : 'bg-slate-100 text-slate-800 border border-slate-200/80'
                     }`}>
-                      {isDevotional ? '✍️ Devotional' : '📖 Bible Reading'}
+                      {isDevotional ? (
+                        <>
+                          <FileText size={12} className="text-amber-700" />
+                          Devotional
+                        </>
+                      ) : (
+                        <>
+                          <BookOpen size={12} className="text-[#2C4A60]" />
+                          Bible Reading
+                        </>
+                      )}
                     </span>
                   </div>
 
