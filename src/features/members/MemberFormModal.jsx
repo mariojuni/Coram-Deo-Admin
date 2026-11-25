@@ -148,13 +148,13 @@ export default function MemberFormModal({ isOpen, onClose, member = null, existi
       };
 
       if (!member) {
-        await addDoc(collection(db, 'members'), {
+        await addDoc(collection(db, 'users'), {
           ...baseData,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         });
       } else {
-        const memberRef = doc(db, 'members', member.id);
+        const memberRef = doc(db, 'users', member.id);
         const updates = {
           ...baseData,
           updatedAt: serverTimestamp()
@@ -169,7 +169,7 @@ export default function MemberFormModal({ isOpen, onClose, member = null, existi
 
         await updateDoc(memberRef, updates);
 
-        if (member.householdId) {
+        if (member.householdId && Array.isArray(member.householdMembers)) {
           const householdRef = doc(db, 'households', member.householdId);
           await updateDoc(householdRef, {
             members: member.householdMembers.map(m => 
