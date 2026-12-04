@@ -29,6 +29,7 @@
     "idb-keyval": "^6.2.5",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
+    "jszip": "^3.10.2",
     "lucide-react": "^1.21.0",
     "pdfjs-dist": "^6.1.200",
     "react": "^19.2.7",

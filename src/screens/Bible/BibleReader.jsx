@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import ReactDOM from 'react-dom';
-import { Settings, Search, ChevronLeft, ChevronRight, Copy, X } from 'lucide-react';
+import { Settings, Search, ChevronLeft, ChevronRight, Copy, X, BookOpen } from 'lucide-react';
 import { fetchChapterHTML } from '../../utils/bibleApi';
+import { fetchPublishedCommentaries, fetchChapterCommentary } from '../../services/commentaryService';
+import StudyNotesPanel from './StudyNotesPanel';
 
 const highlightColors = {
   yellow: 'rgba(255, 235, 59, 0.4)',
@@ -39,8 +41,44 @@ const processHTML = (rawHtml) => {
 const BibleReader = ({ preferences, updatePreferences, onOpenBooks, onOpenVersionManager, books, activeVersionObj }) => {
   const [chapterHTML, setChapterHTML] = useState(null);
   const [selectedVerses, setSelectedVerses] = useState([]);
+  const [showNotes, setShowNotes] = useState(false);
+  const [commentaries, setCommentaries] = useState([]);
+  const [activeCommentaryId, setActiveCommentaryId] = useState(null);
+  const [chapterCommentary, setChapterCommentary] = useState(null);
+  const [loadingCommentary, setLoadingCommentary] = useState(false);
 
   const { activeTranslation, activeBook, activeChapter } = preferences;
+
+  useEffect(() => {
+    let mounted = true;
+    fetchPublishedCommentaries().then((list) => {
+      if (!mounted) return;
+      setCommentaries(list);
+      if (list.length > 0) {
+        setActiveCommentaryId((prev) => prev || list[0].commentaryId || list[0].id);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showNotes || !activeCommentaryId) return;
+    let mounted = true;
+    setLoadingCommentary(true);
+    const passageId = `${activeBook}.${activeChapter}`;
+    fetchChapterCommentary(activeCommentaryId, passageId)
+      .then((data) => {
+        if (mounted) setChapterCommentary(data);
+      })
+      .finally(() => {
+        if (mounted) setLoadingCommentary(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [showNotes, activeCommentaryId, activeBook, activeChapter]);
 
   useEffect(() => {
     const loadChapter = async () => {
@@ -195,6 +233,27 @@ const BibleReader = ({ preferences, updatePreferences, onOpenBooks, onOpenVersio
             >
               {versionAcronym}
             </button>
+            <div style={{ width: '1px', height: '16px', background: 'var(--border)', margin: '0 4px' }}></div>
+            <button
+              onClick={() => setShowNotes((prev) => !prev)}
+              style={{
+                padding: '8px 14px',
+                fontSize: '12px',
+                fontWeight: '700',
+                background: showNotes ? 'var(--primary)' : 'transparent',
+                borderRadius: 'var(--radius-pill)',
+                border: 'none',
+                color: showNotes ? '#ffffff' : 'var(--text-primary)',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
+              }}
+              title="Toggle Chapter Study Notes"
+            >
+              <BookOpen size={14} />
+              <span>Notes</span>
+            </button>
           </div>
         </header>,
         document.querySelector('.app-container') || document.body
@@ -204,7 +263,22 @@ const BibleReader = ({ preferences, updatePreferences, onOpenBooks, onOpenVersio
       <div style={{ height: 'calc(max(env(safe-area-inset-top), 24px) + 60px)' }}></div>
 
       <div className="scroll-content" onClick={handleContentClick}>
-        {chapterHTML ? (
+        {showNotes ? (
+          <StudyNotesPanel
+            commentaries={commentaries}
+            activeCommentaryId={activeCommentaryId}
+            onSelectCommentary={setActiveCommentaryId}
+            chapterData={chapterCommentary}
+            loading={loadingCommentary}
+            selectedVerses={selectedVerses}
+            bookName={currentBookName}
+            chapter={activeChapter}
+            onNavigatePassage={(bookId, ch) => {
+              updatePreferences({ activeBook: bookId, activeChapter: ch });
+              setShowNotes(false);
+            }}
+          />
+        ) : chapterHTML ? (
           <div 
             className="bible-text youversion-content"
             dangerouslySetInnerHTML={{ __html: chapterHTML }} 

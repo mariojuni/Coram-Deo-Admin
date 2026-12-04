@@ -3,6 +3,7 @@ import { get, set, del, keys } from 'idb-keyval';
 // Prefix keys to avoid collisions
 const INDEX_PREFIX = 'yv_index_';
 const PASSAGE_PREFIX = 'yv_passage_';
+const COMMENTARY_PREFIX = 'commentary_';
 
 /**
  * Saves the index of a Bible translation (books and chapters).
@@ -86,5 +87,28 @@ export const isBibleOffline = async (translationId) => {
     return !!offlineIndex;
   } catch (error) {
     return false;
+  }
+};
+
+/**
+ * Saves per-chapter commentary JSON in IndexedDB.
+ */
+export const saveChapterCommentary = async (commentaryId, passageId, data) => {
+  try {
+    await set(`${COMMENTARY_PREFIX}${commentaryId}_${passageId}`, data);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Retrieves cached per-chapter commentary JSON from IndexedDB.
+ */
+export const getChapterCommentary = async (commentaryId, passageId) => {
+  try {
+    return await get(`${COMMENTARY_PREFIX}${commentaryId}_${passageId}`);
+  } catch {
+    return null;
   }
 };

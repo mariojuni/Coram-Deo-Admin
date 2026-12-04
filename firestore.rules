@@ -443,6 +443,11 @@ service cloud.firestore {
       }
     }
 
+    match /commentaryVersions/{commentaryId} {
+      allow read: if request.auth != null;
+      allow write: if isSuperAdmin();
+    }
+
     // Legacy Bibles fallback
     match /bibles/{translationId} {
       allow read: if true; // Bible content is public

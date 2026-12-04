@@ -43,6 +43,8 @@ import ImportSettingsPage from './features/worship/ImportSettingsPage';
 import ImportSongPage from './features/worship/ImportSongPage';
 import BibleLibraryDashboard from './screens/BibleLibrary/Dashboard';
 import BibleImportFlow from './screens/BibleLibrary/ImportFlow';
+import CommentaryLibraryDashboard from './screens/CommentaryLibrary/Dashboard';
+import CommentaryImportFlow from './screens/CommentaryLibrary/ImportFlow';
 import LandingPage from './screens/Landing/LandingPage';
 import VerifyEmail from './components/Auth/VerifyEmail';
 import ApprovalPending from './components/Auth/ApprovalPending';
@@ -272,6 +274,23 @@ function AppRoutes() {
             element={
               <RoleGuard allowedRoles={['super_admin']}>
                 <BibleImportFlow />
+              </RoleGuard>
+            } 
+          />
+
+          <Route 
+            path="commentary-library" 
+            element={
+              <RoleGuard allowedRoles={['super_admin']}>
+                <CommentaryLibraryDashboard />
+              </RoleGuard>
+            } 
+          />
+          <Route 
+            path="commentary-library/import" 
+            element={
+              <RoleGuard allowedRoles={['super_admin']}>
+                <CommentaryImportFlow />
               </RoleGuard>
             } 
           />

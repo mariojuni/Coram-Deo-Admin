@@ -77,6 +77,7 @@ const systemNavItems = [
   { name: 'Global User Management', path: '/super-admin/pending-members', icon: CommunityIcon, roles: ['super_admin'] },
   { name: 'Bible & Devotional Plans', path: '/super-admin/bible', icon: BibleIcon, roles: ['super_admin'] },
   { name: 'Bible Library', path: '/admin/bible-library', icon: BibleIcon, roles: ['super_admin'] },
+  { name: 'Commentary Library', path: '/admin/commentary-library', icon: BibleIcon, roles: ['super_admin'] },
   { name: 'Global Roles', path: '/super-admin/settings/roles', icon: Shield, roles: ['super_admin'] },
 ];
 
