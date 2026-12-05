@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { User, Phone, CheckCircle, HeartHandshake } from 'lucide-react';
-import { collection, addDoc, doc, updateDoc, deleteField, serverTimestamp, getDocs, query, where, deleteDoc } from 'firebase/firestore';
+import { collection, addDoc, doc, getDoc, updateDoc, deleteField, serverTimestamp, getDocs, query, where, deleteDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 import ModernDropdown from '../../components/ui/ModernDropdown';
@@ -168,6 +168,20 @@ export default function MemberFormModal({ isOpen, onClose, member = null, existi
         }
 
         await updateDoc(memberRef, updates);
+
+        // Mirror profile changes (including email) to userAccounts if a linked account doc exists
+        const linkedAccountIds = Array.from(new Set([member.authUid, member.accountId, member.uid, member.id].filter(Boolean)));
+        for (const accountId of linkedAccountIds) {
+          try {
+            const accountRef = doc(db, 'userAccounts', accountId);
+            const accountSnap = await getDoc(accountRef);
+            if (accountSnap.exists()) {
+              await updateDoc(accountRef, updates);
+            }
+          } catch (mirrorErr) {
+            console.warn('Non-fatal userAccounts mirror error:', mirrorErr);
+          }
+        }
 
         if (member.householdId && Array.isArray(member.householdMembers)) {
           const householdRef = doc(db, 'households', member.householdId);
