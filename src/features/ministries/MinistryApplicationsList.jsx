@@ -220,7 +220,7 @@ export default function MinistryApplicationsList() {
       const memberDocId = `${app.ministryId}_${app.memberId || app.userId}`;
       const applicantName = getApplicantDisplayName(app);
 
-      // 1. Create or update ministryMembers record
+      // 1. Create or update ministryMembers record (single source of truth)
       const memberRef = doc(db, 'ministryMembers', memberDocId);
       await setDoc(
         memberRef,
@@ -230,6 +230,7 @@ export default function MinistryApplicationsList() {
           ministryId: app.ministryId,
           memberId: app.memberId || app.userId,
           userId: app.userId || app.memberId,
+          memberName: applicantName,
           status: 'active',
           ministryRole:
             app.preferredRoleNames && app.preferredRoleNames.length > 0
@@ -252,37 +253,6 @@ export default function MinistryApplicationsList() {
         reviewedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-
-      // 3. Sync legacy ministries doc (members array)
-      const ministryRef = doc(db, 'ministries', app.ministryId);
-      const ministrySnap = await getDoc(ministryRef);
-      if (ministrySnap.exists()) {
-        const currentMembers = ministrySnap.data().members || [];
-        const existingIdx = currentMembers.findIndex(
-          (m) => m.memberId === (app.memberId || app.userId)
-        );
-
-        let updatedMembers = [...currentMembers];
-        const newMemberItem = {
-          memberId: app.memberId || app.userId,
-          memberName: applicantName,
-          servingRole:
-            app.preferredRoleNames && app.preferredRoleNames.length > 0
-              ? app.preferredRoleNames[0]
-              : '',
-        };
-
-        if (existingIdx >= 0) {
-          updatedMembers[existingIdx] = newMemberItem;
-        } else {
-          updatedMembers.push(newMemberItem);
-        }
-
-        await updateDoc(ministryRef, {
-          members: updatedMembers,
-          updatedAt: serverTimestamp(),
-        });
-      }
 
       showToast('Application approved. The member has been added to the ministry.', 'success');
       setIsDetailModalOpen(false);

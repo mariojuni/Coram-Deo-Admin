@@ -13,6 +13,7 @@ import StatusPill from '../../components/ui/StatusPill';
 
 export default function MinistriesList() {
   const [ministries, setMinistries] = useState([]);
+  const [memberCountsByMinistry, setMemberCountsByMinistry] = useState({});
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
@@ -59,7 +60,36 @@ export default function MinistriesList() {
       alert(`Error fetching ministries: ${error.message}`);
       setLoading(false);
     });
-    return () => unsubscribe();
+
+    const mmQuery = query(
+      collection(db, 'ministryMembers'),
+      where('churchId', '==', CHURCH_ID)
+    );
+    const unsubMembers = onSnapshot(mmQuery, (snap) => {
+      const seenPerMinistry = new Map();
+      snap.docs.forEach(d => {
+        const data = d.data();
+        const s = (data.status || '').toString().trim().toLowerCase();
+        if (s && s !== 'active') return;
+        const mId = data.ministryId;
+        const memberKey = data.memberId || data.userId || d.id;
+        if (!mId || !memberKey) return;
+        if (!seenPerMinistry.has(mId)) {
+          seenPerMinistry.set(mId, new Set());
+        }
+        seenPerMinistry.get(mId).add(memberKey);
+      });
+      const counts = {};
+      seenPerMinistry.forEach((set, mId) => {
+        counts[mId] = set.size;
+      });
+      setMemberCountsByMinistry(counts);
+    });
+
+    return () => {
+      unsubscribe();
+      unsubMembers();
+    };
   }, [userProfile?.churchId]);
 
   const filteredMinistries = ministries.filter(m => {
@@ -250,7 +280,7 @@ export default function MinistriesList() {
                     <div className="mt-6 pt-4 border-t border-gray-100 flex justify-between items-center">
                       <div className="flex items-center text-xs font-semibold text-church-slate">
                         <Users size={14} className="mr-1.5 text-church-muted" />
-                        {ministry.members?.length || 0} Members
+                        {memberCountsByMinistry[ministry.id] ?? 0} Members
                       </div>
                       
                       <StatusPill 

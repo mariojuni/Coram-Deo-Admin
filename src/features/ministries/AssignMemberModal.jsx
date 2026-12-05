@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { UserCheck } from 'lucide-react';
-import { collection, getDocs, doc, updateDoc, setDoc } from 'firebase/firestore';
+import { collection, getDocs, doc, setDoc, query, where } from 'firebase/firestore';
 import { db } from '../../firebase';
 import ModernDropdown from '../../components/ui/ModernDropdown';
 import { formatStandardName } from '../../utils/nameUtils';
@@ -24,7 +24,10 @@ export default function AssignMemberModal({ isOpen, onClose, ministry }) {
   const fetchMembers = async () => {
     setLoading(true);
     try {
-      const snap = await getDocs(collection(db, 'users'));
+      const [snap, mmSnap] = await Promise.all([
+        getDocs(collection(db, 'users')),
+        getDocs(query(collection(db, 'ministryMembers'), where('ministryId', '==', ministry.id))),
+      ]);
       const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       const formattedDocs = docs.map(d => ({
         ...d,
@@ -41,10 +44,19 @@ export default function AssignMemberModal({ isOpen, onClose, ministry }) {
       });
       const uniqueFormattedDocs = Array.from(uniqueDocsMap.values());
 
-      const existingMemberIds = (ministry?.members || []).map(m => m.memberId);
+      const existingMemberIds = new Set();
+      mmSnap.docs.forEach(d => {
+        const data = d.data();
+        const s = (data.status || '').toString().trim().toLowerCase();
+        if (!s || s === 'active') {
+          if (data.memberId) existingMemberIds.add(data.memberId);
+          if (data.userId) existingMemberIds.add(data.userId);
+        }
+      });
+
       const availableMembers = uniqueFormattedDocs.filter(m => {
         const mIds = [m.id, m.uid, m.authUid].filter(Boolean);
-        return !mIds.some(id => existingMemberIds.includes(id)) && m.status !== 'deceased' && m.status !== 'transferred';
+        return !mIds.some(id => existingMemberIds.has(id)) && m.status !== 'deceased' && m.status !== 'transferred';
       });
 
       setMembers(availableMembers);
@@ -78,41 +90,24 @@ export default function AssignMemberModal({ isOpen, onClose, ministry }) {
 
     try {
       const memberObj = members.find(m => m.id === selectedMemberId);
-      const ministryRef = doc(db, 'ministries', ministry.id);
       const memberName = memberObj?.displayName || memberObj?.name || 'Unknown';
       const nowIso = new Date().toISOString();
 
-      const existingMembers = ministry.members || [];
-      const newMember = {
+      const mmDocId = `${ministry.id}_${selectedMemberId}`;
+      const mmRef = doc(db, 'ministryMembers', mmDocId);
+      await setDoc(mmRef, {
+        id: mmDocId,
+        ...(ministry.churchId ? { churchId: ministry.churchId } : {}),
+        ministryId: ministry.id,
         memberId: selectedMemberId,
+        userId: memberObj?.uid || memberObj?.authUid || selectedMemberId,
         memberName,
-        servingRole: 'Member',
-        assignedAt: nowIso
-      };
-
-      await updateDoc(ministryRef, {
-        members: [...existingMembers, newMember]
-      });
-
-      try {
-        const mmDocId = `${ministry.id}_${selectedMemberId}`;
-        const mmRef = doc(db, 'ministryMembers', mmDocId);
-        await setDoc(mmRef, {
-          id: mmDocId,
-          ...(ministry.churchId ? { churchId: ministry.churchId } : {}),
-          ministryId: ministry.id,
-          memberId: selectedMemberId,
-          userId: memberObj?.uid || memberObj?.authUid || selectedMemberId,
-          memberName,
-          ministryName: ministry.name,
-          ministryRole: 'Member',
-          status: 'active',
-          assignedAt: nowIso,
-          updatedAt: nowIso
-        }, { merge: true });
-      } catch (err) {
-        console.warn('Failed to sync to ministryMembers collection', err);
-      }
+        ministryName: ministry.name,
+        ministryRole: 'Member',
+        status: 'active',
+        assignedAt: nowIso,
+        updatedAt: nowIso
+      }, { merge: true });
 
       onClose();
     } catch (err) {

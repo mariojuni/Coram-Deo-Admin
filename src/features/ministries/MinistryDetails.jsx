@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { doc, onSnapshot, updateDoc, getDoc, collection, query, where, getDocs, deleteDoc } from 'firebase/firestore';
+import { doc, onSnapshot, updateDoc, setDoc, collection, query, where, getDocs, deleteDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { formatStandardName } from '../../utils/nameUtils';
 import { ArrowLeft, Users, Shield, Calendar, Plus, MoreVertical, Trash2, Edit, BookOpen, Monitor, Mic, Guitar, Drum, Piano, GraduationCap, Music, Heart, Star, Settings } from 'lucide-react';
@@ -118,11 +118,15 @@ export default function MinistryDetails() {
     if (!id) return;
     const q = query(
       collection(db, 'ministryMembers'),
-      where('ministryId', '==', id),
-      where('status', '==', 'active')
+      where('ministryId', '==', id)
     );
     const unsubscribe = onSnapshot(q, (snap) => {
-      const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const docs = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter(d => {
+          const s = (d.status || '').toString().trim().toLowerCase();
+          return !s || s === 'active';
+        });
       setMinistryMembersDocs(docs);
     });
     return () => unsubscribe();
@@ -144,40 +148,45 @@ export default function MinistryDetails() {
   if (loading) return <div className="p-8 text-center text-gray-500">Loading ministry details...</div>;
   if (!ministry) return null;
 
-  const legacyMembers = ministry.members || [];
   const mergedMembersMap = new Map();
-  
-  legacyMembers.forEach(m => {
-    if (m.memberId) {
-      const userDoc = usersMap[m.memberId];
-      const resolvedName =
-        m.memberName ||
-        m.name ||
-        (userDoc ? formatStandardName(userDoc) : '');
-      mergedMembersMap.set(m.memberId, {
-        ...m,
-        memberName: resolvedName || 'Unnamed Member',
-        servingRole: m.servingRole || 'Member',
-      });
-    }
-  });
+  const seenNamesMap = new Map();
 
   ministryMembersDocs.forEach(mDoc => {
-    const mId = mDoc.memberId || mDoc.userId;
+    const mId = mDoc.memberId || mDoc.userId || mDoc.id;
     if (!mId) return;
-    
-    if (!mergedMembersMap.has(mId)) {
-      // Try to resolve name from usersMap (keyed by users doc ID)
-      const userDoc = usersMap[mId] || (mDoc.userId ? usersMap[mDoc.userId] : null);
-      // Fall back to the memberName stored in the ministryMembers doc itself
-      const displayName = userDoc
-        ? formatStandardName(userDoc)
-        : (mDoc.memberName && mDoc.memberName !== 'Unnamed Member' ? mDoc.memberName : 'Unnamed Member');
+
+    const userDoc = usersMap[mId] || (mDoc.userId ? usersMap[mDoc.userId] : null);
+    const displayName = userDoc
+      ? formatStandardName(userDoc)
+      : (mDoc.memberName && mDoc.memberName !== 'Unnamed Member' ? mDoc.memberName : 'Unnamed Member');
+    const normName = displayName.trim().toLowerCase();
+    const servingRole = mDoc.ministryRole || mDoc.servingRole || mDoc.role || 'Member';
+
+    const existingKey = mergedMembersMap.has(mId)
+      ? mId
+      : (mDoc.userId && mergedMembersMap.has(mDoc.userId)
+          ? mDoc.userId
+          : (normName && normName !== 'unnamed member' ? seenNamesMap.get(normName) : null));
+
+    if (existingKey && mergedMembersMap.has(existingKey)) {
+      const existing = mergedMembersMap.get(existingKey);
+      const preferNewRole = existing.servingRole === 'Member' && servingRole !== 'Member';
+      mergedMembersMap.set(existingKey, {
+        ...existing,
+        docIds: [...existing.docIds, mDoc.id],
+        servingRole: preferNewRole ? servingRole : existing.servingRole,
+      });
+    } else {
       mergedMembersMap.set(mId, {
         memberId: mId,
+        userId: mDoc.userId || mId,
+        docIds: [mDoc.id],
         memberName: displayName,
-        servingRole: mDoc.ministryRole || 'Member'
+        servingRole,
       });
+      if (normName && normName !== 'unnamed member') {
+        seenNamesMap.set(normName, mId);
+      }
     }
   });
 
@@ -189,18 +198,15 @@ export default function MinistryDetails() {
   const handleRemoveMember = async (memberToRemove) => {
     if (window.confirm(`Remove ${memberToRemove.memberName} from ${ministry.name}?`)) {
       try {
-        const updatedMembers = legacyMembers.filter(m => m.memberId !== memberToRemove.memberId);
-        await updateDoc(doc(db, 'ministries', ministry.id), {
-          members: updatedMembers,
-          updatedAt: new Date()
-        });
-        
-        try {
-           const memberDocId = `${ministry.id}_${memberToRemove.memberId}`;
-           await deleteDoc(doc(db, 'ministryMembers', memberDocId));
-        } catch(e) {
-           console.warn("Failed to delete from ministryMembers collection", e);
-        }
+        const docIdsToDelete = new Set([
+          `${ministry.id}_${memberToRemove.memberId}`,
+          ...(memberToRemove.docIds || []),
+        ]);
+        await Promise.all(
+          Array.from(docIdsToDelete).map(docId =>
+            deleteDoc(doc(db, 'ministryMembers', docId))
+          )
+        );
       } catch (err) {
         console.error(err);
         alert("Failed to remove member");
@@ -230,30 +236,17 @@ export default function MinistryDetails() {
     const newRole = window.prompt("Enter serving role (e.g. Drummer, Vocalist):", member.servingRole || '');
     if (newRole !== null) {
       try {
-        const updatedMembers = legacyMembers.map(m => 
-          m.memberId === member.memberId ? { ...m, servingRole: newRole.trim() } : m
-        );
-        if (!legacyMembers.some(m => m.memberId === member.memberId)) {
-           updatedMembers.push({
-             memberId: member.memberId,
-             memberName: member.memberName,
-             servingRole: newRole.trim()
-           });
-        }
-        await updateDoc(doc(db, 'ministries', ministry.id), {
-          members: updatedMembers,
-          updatedAt: new Date()
-        });
-        
-        try {
-           const memberDocId = `${ministry.id}_${member.memberId}`;
-           await updateDoc(doc(db, 'ministryMembers', memberDocId), {
-             ministryRole: newRole.trim(),
-             updatedAt: new Date().toISOString()
-           });
-        } catch(e) {
-           console.warn("Failed to update ministryMembers collection", e);
-        }
+        const targetDocId = (member.docIds && member.docIds[0]) || `${ministry.id}_${member.memberId}`;
+        await setDoc(doc(db, 'ministryMembers', targetDocId), {
+          ministryId: ministry.id,
+          ...(ministry.churchId ? { churchId: ministry.churchId } : {}),
+          memberId: member.memberId,
+          userId: member.userId || member.memberId,
+          memberName: member.memberName,
+          ministryRole: newRole.trim() || 'Member',
+          status: 'active',
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
       } catch (err) {
         console.error(err);
         alert("Failed to update serving role");

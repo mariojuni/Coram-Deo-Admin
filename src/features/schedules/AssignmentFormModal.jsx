@@ -13,6 +13,8 @@ export default function AssignmentFormModal({ isOpen, onClose, existingAssignmen
   const [events, setEvents] = useState([]);
   const [ministries, setMinistries] = useState([]);
   const [allMembers, setAllMembers] = useState([]);
+  const [ministryMemberIds, setMinistryMemberIds] = useState([]);
+  const [loadingMinistryMembers, setLoadingMinistryMembers] = useState(false);
   
   const [selectedEvent, setSelectedEvent] = useState(defaultEventId || '');
   const [selectedMinistry, setSelectedMinistry] = useState('');
@@ -77,6 +79,41 @@ export default function AssignmentFormModal({ isOpen, onClose, existingAssignmen
   }, [isOpen, userProfile]);
 
   const activeMinistry = ministries.find(m => m.id === selectedMinistry);
+
+  useEffect(() => {
+    if (!isOpen || !selectedMinistry) {
+      setMinistryMemberIds([]);
+      return;
+    }
+    let cancelled = false;
+    const fetchMinistryRoster = async () => {
+      setLoadingMinistryMembers(true);
+      try {
+        const snap = await getDocs(
+          query(collection(db, 'ministryMembers'), where('ministryId', '==', selectedMinistry))
+        );
+        const ids = new Set();
+        snap.docs.forEach(d => {
+          const data = d.data();
+          const s = (data.status || '').toString().trim().toLowerCase();
+          if (!s || s === 'active') {
+            if (data.memberId) ids.add(data.memberId);
+            if (data.userId) ids.add(data.userId);
+          }
+        });
+        if (!cancelled) {
+          setMinistryMemberIds(Array.from(ids));
+        }
+      } catch (err) {
+        console.error('Error fetching ministryMembers for assignment:', err);
+        if (!cancelled) setMinistryMemberIds([]);
+      } finally {
+        if (!cancelled) setLoadingMinistryMembers(false);
+      }
+    };
+    fetchMinistryRoster();
+    return () => { cancelled = true; };
+  }, [isOpen, selectedMinistry]);
 
   useEffect(() => {
     if (!selectedEvent || !selectedMinistry) {
@@ -253,10 +290,31 @@ export default function AssignmentFormModal({ isOpen, onClose, existingAssignmen
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">Select Member *</label>
               {(() => {
-                const ministryMemberIds = (activeMinistry?.members || []).map(m => m.memberId);
-                const membersToDisplay = allMembers.filter(m => ministryMemberIds.includes(m.id));
-                
-                if ((activeMinistry?.members || []).length === 0) {
+                if (loadingMinistryMembers) {
+                  return (
+                    <div className="p-3 bg-slate-50 border border-slate-200 text-slate-500 rounded-xl text-xs font-medium">
+                      Loading ministry members...
+                    </div>
+                  );
+                }
+
+                const seenIds = new Set();
+                const seenNames = new Set();
+                const membersToDisplay = [];
+                for (const m of allMembers) {
+                  const candidateIds = [m.id, m.uid, m.authUid].filter(Boolean);
+                  if (!candidateIds.some(id => ministryMemberIds.includes(id))) continue;
+                  const label = (m.displayName || m.name || 'Unknown').trim();
+                  const normLabel = label.toLowerCase();
+                  if (seenIds.has(m.id) || (normLabel && normLabel !== 'unknown' && seenNames.has(normLabel))) {
+                    continue;
+                  }
+                  seenIds.add(m.id);
+                  if (normLabel && normLabel !== 'unknown') seenNames.add(normLabel);
+                  membersToDisplay.push(m);
+                }
+
+                if (membersToDisplay.length === 0) {
                   return (
                     <div className="p-3 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl text-xs font-medium">
                       No members assigned to this ministry yet. Please add members to {activeMinistry?.name || 'this ministry'} in Team Roster first.

@@ -1,43 +1,65 @@
 import React, { useState, useEffect } from 'react';
 import { Users, Search, Check, AlertCircle, Loader2 } from 'lucide-react';
-import { collection, query, getDocs, doc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, query, where, getDocs, doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../../firebase';
 import Modal from '../../components/ui/Modal';
+import { formatStandardName } from '../../utils/nameUtils';
 
 export default function MinistryTeamModal({ isOpen, onClose, ministry = null }) {
   const [members, setMembers] = useState([]);
   const [selectedIds, setSelectedIds] = useState(new Set());
+  const [existingDocsMap, setExistingDocsMap] = useState(new Map());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [error, setError] = useState('');
 
-  // Fetch all members when modal opens
+  // Fetch all members and current ministryMembers when modal opens
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !ministry?.id) return;
 
     const fetchMembers = async () => {
       setLoading(true);
       try {
-        const q = query(collection(db, 'users'));
-        const snapshot = await getDocs(q);
-        const docs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-        docs.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        const [snapshot, mmSnap] = await Promise.all([
+          getDocs(query(collection(db, 'users'))),
+          getDocs(query(collection(db, 'ministryMembers'), where('ministryId', '==', ministry.id))),
+        ]);
+        const docs = snapshot.docs.map(d => ({
+          id: d.id,
+          ...d.data(),
+          displayName: formatStandardName(d.data()) || d.data().name || 'Member',
+        }));
+        docs.sort((a, b) => a.displayName.localeCompare(b.displayName));
         setMembers(docs);
 
-        // Initialize selected IDs from the ministry's existing memberIds array
-        if (ministry && ministry.memberIds) {
-          const selected = new Set();
-          docs.forEach(docItem => {
-            const ids = [docItem.id, docItem.uid, docItem.authUid].filter(Boolean);
-            if (ids.some(id => ministry.memberIds.includes(id))) {
-              selected.add(docItem.id);
+        const activeRosterIds = new Set();
+        const docsByMemberKey = new Map();
+        mmSnap.docs.forEach(d => {
+          const data = d.data();
+          const s = (data.status || '').toString().trim().toLowerCase();
+          if (!s || s === 'active') {
+            const mId = data.memberId || data.userId;
+            if (mId) {
+              activeRosterIds.add(mId);
+              docsByMemberKey.set(mId, [...(docsByMemberKey.get(mId) || []), d.id]);
             }
-          });
-          setSelectedIds(selected);
-        } else {
-          setSelectedIds(new Set());
-        }
+            if (data.userId) {
+              activeRosterIds.add(data.userId);
+              docsByMemberKey.set(data.userId, [...(docsByMemberKey.get(data.userId) || []), d.id]);
+            }
+          }
+        });
+        setExistingDocsMap(docsByMemberKey);
+
+        const selected = new Set();
+        docs.forEach(docItem => {
+          const ids = [docItem.id, docItem.uid, docItem.authUid].filter(Boolean);
+          if (ids.some(id => activeRosterIds.has(id))) {
+            selected.add(docItem.id);
+          }
+        });
+        setSelectedIds(selected);
       } catch (err) {
         console.error('Error fetching members:', err);
         setError('Failed to load members.');
@@ -74,11 +96,46 @@ export default function MinistryTeamModal({ isOpen, onClose, ministry = null }) 
     setError('');
 
     try {
-      const docRef = doc(db, 'ministries', ministry.id);
-      await updateDoc(docRef, {
-        memberIds: Array.from(selectedIds),
-        updatedAt: serverTimestamp()
-      });
+      const nowIso = new Date().toISOString();
+      const ops = [];
+
+      // Add or keep selected members in ministryMembers
+      for (const memberId of selectedIds) {
+        const memberObj = members.find(m => m.id === memberId);
+        const memberName = memberObj?.displayName || memberObj?.name || 'Member';
+        const mmDocId = `${ministry.id}_${memberId}`;
+        ops.push(
+          setDoc(doc(db, 'ministryMembers', mmDocId), {
+            id: mmDocId,
+            ...(ministry.churchId ? { churchId: ministry.churchId } : {}),
+            ministryId: ministry.id,
+            memberId,
+            userId: memberObj?.uid || memberObj?.authUid || memberId,
+            memberName,
+            ministryName: ministry.name,
+            ministryRole: 'Member',
+            status: 'active',
+            updatedAt: nowIso,
+          }, { merge: true })
+        );
+      }
+
+      // Remove deselected members from ministryMembers
+      for (const [mKey, docIds] of existingDocsMap.entries()) {
+        const memberObj = members.find(m =>
+          m.id === mKey || m.uid === mKey || m.authUid === mKey
+        );
+        const isStillSelected = memberObj
+          ? selectedIds.has(memberObj.id)
+          : selectedIds.has(mKey);
+        if (!isStillSelected) {
+          for (const docId of new Set(docIds)) {
+            ops.push(deleteDoc(doc(db, 'ministryMembers', docId)));
+          }
+        }
+      }
+
+      await Promise.all(ops);
       onClose();
     } catch (err) {
       console.error(err);

@@ -192,20 +192,27 @@ export default function MemberProfileModal({ isOpen, onClose, member = null, onE
     setLoadingMinistries(true);
     const churchId = CHURCH_ID || userProfile?.churchId;
     try {
-      const q = query(
-        collection(db, 'ministries'),
-        where('churchId', '==', churchId)
-      );
-      const snap = await getDocs(q);
-      const allDocs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      
-      const memberMinistriesList = allDocs.filter(ministry => {
-        if (ministry.memberIds && ministry.memberIds.includes(memberId)) return true;
-        if (ministry.members && Array.isArray(ministry.members)) {
-          return ministry.members.some(m => m.memberId === memberId);
+      const [minSnap, mmByMemberSnap, mmByUserSnap] = await Promise.all([
+        getDocs(query(collection(db, 'ministries'), where('churchId', '==', churchId))),
+        getDocs(query(collection(db, 'ministryMembers'), where('memberId', '==', memberId))),
+        getDocs(query(collection(db, 'ministryMembers'), where('userId', '==', memberId))),
+      ]);
+
+      const ministryMap = new Map();
+      minSnap.docs.forEach(d => ministryMap.set(d.id, { id: d.id, ...d.data() }));
+
+      const joinedMinistryIds = new Set();
+      [...mmByMemberSnap.docs, ...mmByUserSnap.docs].forEach(d => {
+        const data = d.data();
+        const s = (data.status || '').toString().trim().toLowerCase();
+        if ((!s || s === 'active') && data.ministryId) {
+          joinedMinistryIds.add(data.ministryId);
         }
-        return false;
       });
+
+      const memberMinistriesList = Array.from(joinedMinistryIds)
+        .map(mId => ministryMap.get(mId))
+        .filter(Boolean);
       
       setMemberMinistries(memberMinistriesList);
     } catch (e) {
@@ -242,31 +249,46 @@ export default function MemberProfileModal({ isOpen, onClose, member = null, onE
       try {
         const sessionsQuery = query(collection(db, 'attendance_sessions'));
         const sessionsSnap = await getDocs(sessionsQuery);
-        sessionsSnap.docs.forEach(d => allSessions.push({ id: d.id, collectionName: 'attendance_sessions' }));
+        sessionsSnap.docs.forEach(d => allSessions.push({ id: d.id, collectionName: 'attendance_sessions', data: d.data() }));
       } catch (e) { console.warn(e); }
 
       try {
         const sessionQuerySingular = query(collection(db, 'attendance_session'));
         const sessionSnapSingular = await getDocs(sessionQuerySingular);
-        sessionSnapSingular.docs.forEach(d => allSessions.push({ id: d.id, collectionName: 'attendance_session' }));
+        sessionSnapSingular.docs.forEach(d => allSessions.push({ id: d.id, collectionName: 'attendance_session', data: d.data() }));
       } catch (e) { console.warn(e); }
       
       const recordPromises = allSessions.map(async (sessionDoc) => {
         const eventId = sessionDoc.id;
+        const sData = sessionDoc.data || {};
         const recordRef = doc(db, sessionDoc.collectionName, eventId, 'records', memberId);
         const recordSnap = await getDoc(recordRef);
         if (recordSnap.exists()) {
-          return { id: recordSnap.id, eventId, ...recordSnap.data() };
+          const rData = recordSnap.data();
+          const sessionDate = sData.date || sData.eventDate || sData.startDateTime || rData.eventDate || '';
+          const eventTitle = rData.eventTitle || sData.eventTitle || sData.eventName || 'Unknown Event';
+          return { id: recordSnap.id, eventId, ...rData, sessionDate, eventTitle };
         }
         return null;
       });
 
       const results = await Promise.all(recordPromises);
       const validRecords = results.filter(r => r !== null);
+
+      const toSortableTime = (val) => {
+        if (!val) return 0;
+        if (typeof val?.toDate === 'function') return val.toDate().getTime();
+        if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
+          const [y, m, d] = val.split('-').map(Number);
+          return new Date(y, m - 1, d).getTime();
+        }
+        const t = new Date(val).getTime();
+        return Number.isNaN(t) ? 0 : t;
+      };
       
       validRecords.sort((a, b) => {
-        const dateA = a.checkedInAt ? new Date(a.checkedInAt) : new Date(a.timestamp || 0);
-        const dateB = b.checkedInAt ? new Date(b.checkedInAt) : new Date(b.timestamp || 0);
+        const dateA = toSortableTime(a.sessionDate || a.eventDate || a.checkedInAt || a.timestamp);
+        const dateB = toSortableTime(b.sessionDate || b.eventDate || b.checkedInAt || b.timestamp);
         return dateB - dateA;
       });
       
@@ -782,13 +804,25 @@ export default function MemberProfileModal({ isOpen, onClose, member = null, onE
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100/70 text-xs sm:text-sm">
-                      {attendanceHistory.map(record => (
-                        <tr key={record.id} className="hover:bg-slate-50/60 transition-colors">
+                      {attendanceHistory.map(record => {
+                        const rawDate = record.sessionDate || record.eventDate || record.checkedInAt || record.timestamp;
+                        let formattedDate = '';
+                        if (rawDate) {
+                          if (typeof rawDate?.toDate === 'function') {
+                            formattedDate = rawDate.toDate().toLocaleDateString();
+                          } else if (typeof rawDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+                            const [y, m, d] = rawDate.split('-').map(Number);
+                            formattedDate = new Date(y, m - 1, d).toLocaleDateString();
+                          } else {
+                            const parsed = new Date(rawDate);
+                            formattedDate = Number.isNaN(parsed.getTime()) ? '' : parsed.toLocaleDateString();
+                          }
+                        }
+                        return (
+                        <tr key={`${record.eventId}_${record.id}`} className="hover:bg-slate-50/60 transition-colors">
                           <td className="px-6 py-3.5 font-medium text-slate-900">{record.eventTitle || 'Unknown Event'}</td>
                           <td className="px-6 py-3.5 text-slate-600">
-                            {record.checkedInAt 
-                              ? new Date(record.checkedInAt).toLocaleDateString() 
-                              : (record.timestamp ? new Date(record.timestamp).toLocaleDateString() : '')}
+                            {formattedDate}
                           </td>
                           <td className="px-6 py-3.5 text-right font-medium">
                             <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${
@@ -801,7 +835,8 @@ export default function MemberProfileModal({ isOpen, onClose, member = null, onE
                             </span>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

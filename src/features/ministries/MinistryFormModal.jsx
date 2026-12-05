@@ -196,7 +196,6 @@ export default function MinistryFormModal({ isOpen, onClose, ministry = null }) 
         await updateDoc(doc(db, 'ministries', ministry.id), payload);
       } else {
         payload.createdAt = serverTimestamp();
-        payload.members = [];
         await addDoc(collection(db, 'ministries'), payload);
       }
 
