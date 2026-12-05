@@ -148,7 +148,18 @@ export default function MinistryDetails() {
   const mergedMembersMap = new Map();
   
   legacyMembers.forEach(m => {
-    if (m.memberId) mergedMembersMap.set(m.memberId, m);
+    if (m.memberId) {
+      const userDoc = usersMap[m.memberId];
+      const resolvedName =
+        m.memberName ||
+        m.name ||
+        (userDoc ? formatStandardName(userDoc) : '');
+      mergedMembersMap.set(m.memberId, {
+        ...m,
+        memberName: resolvedName || 'Unnamed Member',
+        servingRole: m.servingRole || 'Member',
+      });
+    }
   });
 
   ministryMembersDocs.forEach(mDoc => {

@@ -79,13 +79,15 @@ export default function AssignMemberModal({ isOpen, onClose, ministry }) {
     try {
       const memberObj = members.find(m => m.id === selectedMemberId);
       const ministryRef = doc(db, 'ministries', ministry.id);
+      const memberName = memberObj?.displayName || memberObj?.name || 'Unknown';
+      const nowIso = new Date().toISOString();
 
       const existingMembers = ministry.members || [];
       const newMember = {
         memberId: selectedMemberId,
-        name: memberObj?.displayName || memberObj?.name || 'Unknown',
-        role: memberObj?.role || 'member',
-        assignedAt: new Date().toISOString()
+        memberName,
+        servingRole: 'Member',
+        assignedAt: nowIso
       };
 
       await updateDoc(ministryRef, {
@@ -93,13 +95,20 @@ export default function AssignMemberModal({ isOpen, onClose, ministry }) {
       });
 
       try {
-        const mmRef = doc(db, 'ministryMembers', `${ministry.id}_${selectedMemberId}`);
+        const mmDocId = `${ministry.id}_${selectedMemberId}`;
+        const mmRef = doc(db, 'ministryMembers', mmDocId);
         await setDoc(mmRef, {
+          id: mmDocId,
+          ...(ministry.churchId ? { churchId: ministry.churchId } : {}),
           ministryId: ministry.id,
           memberId: selectedMemberId,
-          memberName: memberObj?.displayName || memberObj?.name || 'Unknown',
+          userId: memberObj?.uid || memberObj?.authUid || selectedMemberId,
+          memberName,
           ministryName: ministry.name,
-          assignedAt: new Date().toISOString()
+          ministryRole: 'Member',
+          status: 'active',
+          assignedAt: nowIso,
+          updatedAt: nowIso
         }, { merge: true });
       } catch (err) {
         console.warn('Failed to sync to ministryMembers collection', err);
